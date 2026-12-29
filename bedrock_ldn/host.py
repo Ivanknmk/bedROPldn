@@ -116,6 +116,30 @@ def _tune_tap_queue(ifname: str, txqueuelen: int = 128) -> None:
         )
 
 
+
+_RADIOTAP_F_FCS = 0x10
+
+
+def _patch_ldn_radiotap_fcs() -> None:
+    """Strip trailing 4-byte FCS when IEEE80211_RADIOTAP_F_FCS is set.
+    (Needed for drivers that append FCS: RTL8188EU, ath9k, etc.)
+    """
+    from ldn import wlan
+
+    if getattr(wlan.RadiotapFrame.decode, "_bedrop_fcs_patched", False):
+        return
+
+    orig_decode = wlan.RadiotapFrame.decode
+
+    def _decode_strip_fcs(self: wlan.RadiotapFrame, data: bytes) -> None:
+        orig_decode(self, data)
+        if self.flags is not None and (self.flags & _RADIOTAP_F_FCS) and len(self.data) >= 4:
+            self.data = self.data[:-4]
+
+    _decode_strip_fcs._bedrop_fcs_patched = True
+    wlan.RadiotapFrame.decode = _decode_strip_fcs
+
+
 async def run_host(
     config: HostConfig,
     *,
@@ -159,6 +183,7 @@ async def run_host(
             max_players=config.max_participants,
         )
         param = build_network_param(config, keys, adv)
+        _patch_ldn_radiotap_fcs()
         create_net = network_factory or ldn.create_network
 
         async with create_net(param) as network:
